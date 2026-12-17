@@ -139,6 +139,19 @@ async def welcome(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
         last_welcome[chat_id] = sent
         asyncio.create_task(_delete_later(sent, WELCOME_DELETE_AFTER))
+    # "অমুক জয়েন করেছে" সার্ভিস মেসেজটা লুকিয়ে দাও
+    try:
+        await update.message.delete()
+    except Exception:
+        pass
+
+
+async def hide_left(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """\"অমুক গ্রুপ ছেড়েছে\" সার্ভিস মেসেজটা লুকিয়ে দাও।"""
+    try:
+        await update.message.delete()
+    except Exception:
+        pass
 
 
 def _has_link(msg) -> bool:
@@ -224,6 +237,9 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(
         MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome)
+    )
+    app.add_handler(
+        MessageHandler(filters.StatusUpdate.LEFT_CHAT_MEMBER, hide_left)
     )
     app.add_handler(
         MessageHandler(
