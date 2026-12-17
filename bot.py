@@ -46,10 +46,11 @@ REPEAT_WINDOW = 300         # ৫ মিনিটের মধ্যে গু�
 MUTE_MINUTES = 30           # ৩০ মিনিট মিউট
 
 WELCOME_TEXT = (
-    "👋 স্বাগতম {name}!\n"
-    "গ্রুপে যুক্ত হওয়ার জন্য ধন্যবাদ।\n"
-    "নিয়ম: লিংক ও ফরোয়ার্ড মেসেজ দেওয়া যাবে না, "
-    "একই মেসেজ বারবার দিলে মিউট হবে।"
+    "👋 স্বাগতম {name}!\n\n"
+    "🔥 প্রিমিয়াম ভিডিও গ্রুপ কিনতে ইনবক্স করুন! 🔥\n\n"
+    "💎 Premium Video Group Available ⚡ Exclusive Collection "
+    "📩 যোগাযোগ: @gurupsells\n\n"
+    "🔥 Interested Buyers Only!"
 )
 
 LINK_RE = re.compile(
