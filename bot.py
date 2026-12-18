@@ -25,6 +25,7 @@ from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
     MessageHandler,
+    ChatMemberHandler,
     ContextTypes,
     filters,
 )
@@ -60,6 +61,23 @@ LINK_RE = re.compile(
 
 # গ্রুপে একবারে শুধু একটা ওয়েলকাম মেসেজ থাকবে
 last_welcome: dict[int, object] = {}
+
+# অটো পোস্ট: প্রতি ঘণ্টায় এই মেসেজগুলো ঘুরিয়ে ঘুরিয়ে পোস্ট হবে।
+# কোন ঘণ্টায় কোনটা যাবে তা ঘণ্টার হিসাবেই ঠিক হয়, তাই সার্ভার
+# রিস্টার্ট হলেও ক্রম নষ্ট হয় না।
+AUTO_POSTS = [
+    "https://t.me/+En-El1axSaE4NDY1",
+    "https://t.me/+Skf5Uczw3FtlOWJl",
+    "https://t.me/+NSVmzTa7g_gzMWE9",
+]
+# অটো পোস্ট যেসব গ্রুপে যাবে। বট নিজে গ্রুপ চিনে রাখবে, তবে
+# রিস্টার্ট হলে তালিকা মুছে যাবে। স্থায়ী করতে Render-এ GROUP_IDS
+# হিসেবে কমা দিয়ে গ্রুপের ID বসিয়ে রাখো (/groups দিয়ে ID জানা যাবে)।
+known_groups: set[int] = {
+    int(g) for g in os.environ.get("GROUP_IDS", "").split(",") if g.strip()
+}
+_last_post_hour: int | None = None
+DHAKA = timezone(timedelta(hours=6))
 # একই মেসেজের হিসাব: (chat_id, user_id, লেখা) -> [সময়ের তালিকা]
 repeat_history: dict[tuple, list] = defaultdict(list)
 
@@ -169,6 +187,7 @@ async def check_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if msg.chat.type not in ("group", "supergroup"):
         return
+    known_groups.add(msg.chat.id)
     user = msg.from_user
 
     # অ্যাডমিনদের মেসেজে হাত দেবে না
@@ -231,11 +250,76 @@ async def check_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
 
+async def track_my_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """বটকে কোনো গ্রুপে যোগ/অ্যাডমিন করলে গ্রুপটা মনে রাখো।"""
+    chat = update.effective_chat
+    if chat and chat.type in ("group", "supergroup"):
+        known_groups.add(chat.id)
+
+
+async def _send_auto_post(context: ContextTypes.DEFAULT_TYPE):
+    """এই ঘণ্টার মেসেজটা সব পরিচিত গ্রুপে পোস্ট করো।"""
+    hour = datetime.now(DHAKA).hour
+    text = AUTO_POSTS[hour % len(AUTO_POSTS)]
+    for chat_id in list(known_groups):
+        try:
+            await context.bot.send_message(chat_id=chat_id, text=text)
+        except Exception as e:
+            logger.warning("auto post failed for %s: %s", chat_id, e)
+
+
+async def auto_post_job(context: ContextTypes.DEFAULT_TYPE):
+    """প্রতি ঘণ্টায় একবার অটো পোস্ট (৫ মিনিট পর পর যাচাই করে)।"""
+    global _last_post_hour
+    hour = datetime.now(DHAKA).hour
+    if _last_post_hour is None:
+        _last_post_hour = hour
+        return
+    if hour != _last_post_hour:
+        _last_post_hour = hour
+        if known_groups:
+            await _send_auto_post(context)
+
+
+async def groups_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """গ্রুপের ID দেখাও, যাতে GROUP_IDS-এ বসানো যায়।"""
+    chat = update.effective_chat
+    if chat.type in ("group", "supergroup"):
+        known_groups.add(chat.id)
+        await update.message.reply_text(
+            f"এই গ্রুপের ID: {chat.id}\n"
+            f"Render-এর Environment-এ GROUP_IDS হিসেবে এই ID বসালে "
+            f"অটো পোস্ট সবসময় এই গ্রুপে যাবে।"
+        )
+    else:
+        ids = ", ".join(str(g) for g in sorted(known_groups)) or "এখনো কোনো গ্রুপ চেনে না"
+        await update.message.reply_text(f"পরিচিত গ্রুপ: {ids}")
+
+
+async def autopost_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """অ্যাডমিন চাইলে এখনই একটা অটো পোস্ট পাঠাও (টেস্টের জন্য)।"""
+    chat = update.effective_chat
+    if chat.type not in ("group", "supergroup"):
+        return
+    if not await is_admin(update, update.effective_user.id):
+        return
+    known_groups.add(chat.id)
+    hour = datetime.now(DHAKA).hour
+    await context.bot.send_message(
+        chat_id=chat.id, text=AUTO_POSTS[hour % len(AUTO_POSTS)]
+    )
+
+
 def main():
     if not BOT_TOKEN:
         raise SystemExit("BOT_TOKEN দেওয়া হয়নি — Render-এর Environment-এ বসাও।")
     app = ApplicationBuilder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("groups", groups_cmd))
+    app.add_handler(CommandHandler("autopost", autopost_cmd))
+    app.add_handler(
+        ChatMemberHandler(track_my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER)
+    )
     app.add_handler(
         MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome)
     )
@@ -248,6 +332,9 @@ def main():
             check_message,
         )
     )
+    # অটো পোস্টের যাচাই: ৫ মিনিট পর পর দেখবে নতুন ঘণ্টা শুরু হলো কিনা
+    if app.job_queue:
+        app.job_queue.run_repeating(auto_post_job, interval=300, first=30)
     if WEBHOOK_URL:
         app.run_webhook(
             listen="0.0.0.0",
